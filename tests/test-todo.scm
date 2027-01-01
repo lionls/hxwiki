@@ -103,6 +103,31 @@
               (add-task-to-text "## Todo\r\n\r\n- [ ] one\r\n" "two")
               "## Todo\r\n\r\n- [ ] one\r\n- [ ] two\r\n")
 
+;;;; Logging finished tasks ;;;;
+
+(check-equal! "entry links to the note, without the !"
+              (done-entry "projects/foo" "! ship") "Done: [[/projects/foo]] ship")
+(check-equal! "entry of the diary's own task" (done-entry #f "ship") "Done: ship")
+(check-equal! "log after earlier entries"
+              (add-log-entry "## Log\n\n- 09:00 a\n\n## End\n" "10:15" "Done: b")
+              "## Log\n\n- 09:00 a\n- 10:15 Done: b\n\n## End\n")
+(check-equal! "log replaces an empty bullet"
+              (add-log-entry "## Log\n\n- \n" "10:15" "Done: b")
+              "## Log\n\n- 10:15 Done: b\n")
+(check-equal! "log into an empty section"
+              (add-log-entry "## Log\n\n" "10:15" "Done: b")
+              "## Log\n\n- 10:15 Done: b\n")
+(check-equal! "log creates a missing section"
+              (add-log-entry "# d\n" "10:15" "Done: b")
+              "# d\n\n## Log\n\n- 10:15 Done: b\n")
+(check-equal! "unlog removes only the latest match"
+              (remove-log-entry "- 09:00 Done: b\n- 09:30 Done: bb\n- 10:15 Done: b\nx\n" "Done: b")
+              "- 09:00 Done: b\n- 09:30 Done: bb\nx\n")
+(check-equal! "unlog without a match" (remove-log-entry "- \n- b\n" "Done: b") "- \n- b\n")
+(check-equal! "relative links are anchored for the log"
+              (anchor-links "read [[../index]], [[clients/acme]] and [[/x]]" foo)
+              "read [[/index]], [[/projects/clients/acme]] and [[/x]]")
+
 ;;;; Choosing a project ;;;;
 
 (define names (project-names))

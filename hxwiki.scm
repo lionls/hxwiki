@@ -184,24 +184,6 @@
 
 ;; --- todo commands ---
 
-;;@doc
-;; Tick or untick the task on this line: [ ] <-> [x]
-(define (hxwiki-todo-toggle)
-  (define rope (editor->text (editor->doc-id (editor-focus))))
-  (define line-number (helix.static.get-current-line-number))
-  (define line (text.rope->string (text.rope->line rope line-number)))
-  (define marker (task-marker-index line))
-  (if marker
-      (let ([selection (helix.static.current-selection-object)]
-            [pos (+ (text.rope-line->char rope line-number) marker)])
-        (helix.static.set-current-selection-object!
-         (helix.static.range->selection (helix.static.range pos (+ pos 1))))
-        (helix.static.replace-selection-with (if (task-done? line) " " "x"))
-        ;; Same length before and after, so the old selection is still valid
-        (helix.static.set-current-selection-object! selection)
-        (helix.static.commit_undo_checkpoint))
-      (set-status! "No task on this line")))
-
 (define (today) (local-time/now! "%Y-%m-%d"))
 
 ;; Where a task without a "project:" prefix goes: the project of the current
@@ -225,6 +207,102 @@
            (when doc (editor-document-reload doc))
            #f]
           [else (string-append (path->root-relative path) " has changed; reopen the list")]))))
+
+;; `path` as a path below (wiki-root), or #f if it's outside the vault.
+(define (vault-path path)
+  (define root (canonical (wiki-root)))
+  (define full (canonical path))
+  (if (starts-with? full (string-append root "/"))
+      (string-append (wiki-root) (substring full (string-length root) (string-length full)))
+      #f))
+
+;; Whether ticking a task of the note at `path` (from vault-path) is logged
+(define (logged-note? path)
+  (and path (not (starts-with? path (string-append (templates-dir) "/")))))
+
+(define (log-entry path body)
+  (done-entry (if (paths-equal? path (diary-path)) #f (path->root-relative path))
+              (anchor-links body path)))
+
+(define (change-log text entry done)
+  (if done
+      (add-log-entry text (local-time/now! "%H:%M") entry)
+      (remove-log-entry text entry)))
+
+;; Why today's diary can't be written to right now, or #f.
+(define (diary-problem)
+  (define doc (find-doc (open-docs) (diary-path)))
+  (and doc (editor-document-dirty? doc) "Not changed: save today's diary first"))
+
+;; Records in today's diary that the task `body` of the note at `path` was
+;; ticked, or takes that back. Returns #f on success, else what went wrong.
+(define (log-done! path body done)
+  (if (or done (path-exists? (diary-path)))
+      (edit-note! (diary-path)
+                  (new-diary-text)
+                  (lambda (text) (change-log text (log-entry path body) done)))
+      #f))
+
+;; Replaces characters `from` to `to` of the current buffer.
+(define (replace-range! from to replacement)
+  (helix.static.set-current-selection-object!
+   (helix.static.range->selection (helix.static.range from to)))
+  (helix.static.replace-selection-with replacement))
+
+;; Logs a task that was just ticked in today's diary itself. That buffer has
+;; unsaved changes now, so the buffer is edited rather than the file. Keeps the
+;; cursor at `column` of the task, which moves if the log is above it.
+(define (log-in-buffer! path line-number column body done)
+  (define rope (current-rope))
+  (define task-line (text.rope->string (text.rope->line rope line-number)))
+  (replace-range! 0
+                  (text.rope-len-chars rope)
+                  (change-log (text.rope->string rope) (log-entry path body) done))
+  (define changed (current-rope))
+  (define (task-at? n)
+    (and (>= n 0)
+         (< n (text.rope-len-lines changed))
+         (string=? (text.rope->string (text.rope->line changed n)) task-line)))
+  (define now-at
+    (cond
+      [(task-at? line-number) line-number]
+      [(task-at? (+ line-number 1)) (+ line-number 1)]
+      [(task-at? (- line-number 1)) (- line-number 1)]
+      [else 0]))
+  (define pos (+ (text.rope-line->char changed now-at) column))
+  (helix.static.set-current-selection-object!
+   (helix.static.range->selection (helix.static.range pos pos))))
+
+(define (current-rope) (editor->text (editor->doc-id (editor-focus))))
+
+;; Ticking a task in the vault also logs it in today's diary.
+;;@doc
+;; Tick or untick the task on this line (ticked ones go in today's log)
+(define (hxwiki-todo-toggle)
+  (define rope (current-rope))
+  (define line-number (helix.static.get-current-line-number))
+  (define line (text.rope->string (text.rope->line rope line-number)))
+  (define marker (task-marker-index line))
+  (define path (and (current-doc-path) (vault-path (current-doc-path))))
+  (define logged (and marker (logged-note? path) (not (string=? (task-body line) ""))))
+  (define in-diary (and logged (paths-equal? path (diary-path))))
+  (define problem (and logged (not in-diary) (diary-problem)))
+  (cond
+    [(not marker) (set-status! "No task on this line")]
+    [problem (set-error! problem)]
+    [else
+     (define selection (helix.static.current-selection-object))
+     (define line-start (text.rope-line->char rope line-number))
+     (define column (- (cursor-position) line-start))
+     (define done (not (task-done? line)))
+     (replace-range! (+ line-start marker) (+ line-start marker 1) (if done "x" " "))
+     ;; Same length before and after, so the old selection is still valid
+     (helix.static.set-current-selection-object! selection)
+     (when in-diary (log-in-buffer! path line-number column (task-body line) done))
+     (helix.static.commit_undo_checkpoint)
+     (when (and logged (not in-diary))
+       (define failure (log-done! path (task-body line) done))
+       (when failure (set-error! failure)))]))
 
 (define (add-todo! input)
   (define names (project-names))
@@ -321,11 +399,15 @@
 (define (tick-selected! state)
   (define t (selected-todo state))
   (when t
-    (define problem (edit-todo! t toggle-done))
     (define ticked (unbox (TodoList-ticked state)))
+    (define done (not (ticked? state t)))
+    (define problem
+      (or (diary-problem)
+          (edit-todo! t toggle-done)
+          (log-done! (todo-path t) (todo-text t) done)))
     (cond
       [problem (set-error! problem)]
-      [(ticked? state t)
+      [(not done)
        (set-box! (TodoList-ticked state)
                  (filter (lambda (other) (not (same-todo? t other))) ticked))]
       [else (set-box! (TodoList-ticked state) (cons t ticked))])))

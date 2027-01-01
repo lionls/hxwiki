@@ -33,6 +33,9 @@
          todo-overdue?
          todo-for-today?
          add-task-to-text
+         done-entry
+         add-log-entry
+         remove-log-entry
          project-names
          project-path
          split-project-prefix
@@ -212,9 +215,9 @@
 (define (heading? line)
   (and (starts-with? line "#") (starts-with? (trim-start-matches line "#") " ")))
 
-(define (todo-heading? line)
+(define (titled? line titles)
   (and (heading? line)
-       (member (string-downcase (trim (trim-start-matches line "#"))) '("todo" "todos"))
+       (member (string-downcase (trim (trim-start-matches line "#"))) titles)
        #t))
 
 ;; Splits `lines` into (before . rest), where rest starts at the first line
@@ -249,25 +252,70 @@
        (append tasks (car details) (list entry) (cdr details)))]
     [else (append (list "" entry "") (drop-blank section))]))
 
-;; Returns `text` with the open task `task` added to its "Todo" section,
-;; creating that section at the end if there is none. Keeps CRLF files CRLF.
-(define (add-task-to-text text task)
+;; Returns `text` with the lines of its first section titled one of `titles`
+;; passed through `change`. Without such a section, one is added at the end,
+;; headed `heading` and holding `entry`. Keeps CRLF files CRLF.
+(define (change-section text titles change heading entry)
   (define eol (if (string-contains? text "\r\n") "\r\n" "\n"))
-  (define entry (string-append "- [ ] " task))
-  (define split (split-at-first todo-heading? (split-many text eol)))
+  (define split (split-at-first (lambda (l) (titled? l titles)) (split-many text eol)))
   (define result
     (if (null? (cdr split))
         (let ([body (trim-end text)])
           (string-append body
                          (if (string=? body "") "" (string-append eol eol))
-                         (string-join (list "## Todo" "" entry) eol)))
+                         (string-join (list heading "" entry) eol)))
         (let ([section (split-at-first heading? (cddr split))])
           (string-join (append (car split)
                                (list (cadr split))
-                               (add-to-section (car section) entry)
+                               (change (car section))
                                (cdr section))
                        eol))))
   (if (ends-with? result eol) result (string-append result eol)))
+
+;; Returns `text` with the open task `task` added to its "Todo" section.
+(define (add-task-to-text text task)
+  (define entry (string-append "- [ ] " task))
+  (change-section text
+                  '("todo" "todos")
+                  (lambda (section) (add-to-section section entry))
+                  "## Todo"
+                  entry))
+
+;; --- log of finished tasks ---
+
+;; What the log says about a finished task, without bullet and time. `note` is
+;; the vault-relative name of its note, or #f if that's the diary note itself.
+(define (done-entry note body)
+  (string-append "Done: "
+                 (if note (string-append "[[/" note "]] ") "")
+                 (if (task-picked? body) (trim-start (substring body 1 (string-length body))) body)))
+
+;; Returns `text` with `entry` at the end of its "Log" section, in place of an
+;; empty bullet if there is one.
+(define (add-log-entry text time entry)
+  (define line (string-append "- " time " " entry))
+  (define (add section)
+    (define placeholder (split-at-first (lambda (l) (string=? (trim l) "-")) section))
+    (define from-end (split-at-first (lambda (l) (not (blank? l))) (reverse section)))
+    (cond
+      [(not (null? (cdr placeholder))) (append (car placeholder) (list line) (cddr placeholder))]
+      [(null? (cdr from-end)) (list "" line "")]
+      [else (append (reverse (cdr from-end)) (list line) (reverse (car from-end)))]))
+  (change-section text '("log") add "## Log" line))
+
+;; Returns `text` without the last line that logged `entry`, at whatever time.
+(define (remove-log-entry text entry)
+  (define lines (split-many text "\n"))
+  (define skip (string-length "- 00:00 "))
+  (define (logged? line)
+    (define l (trim line))
+    (and (starts-with? l "- ")
+         (> (string-length l) skip)
+         (string=? (substring l skip (string-length l)) entry)))
+  (define from-end (split-at-first logged? (reverse lines)))
+  (if (null? (cdr from-end))
+      text
+      (string-join (append (reverse (cddr from-end)) (reverse (car from-end))) "\n")))
 
 ;; --- projects ---
 
