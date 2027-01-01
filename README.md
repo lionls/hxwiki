@@ -29,6 +29,12 @@ Helix (Helix does not have a stable plugin API yet). Tested on Windows only so f
   next to the current note (a sibling of the `.md` file, not a single vault-wide folder) and
   inserts a `![](...)` link to it at the cursor. The folder's name is configurable (defaults to
   `assets`). **Windows only for now** — it shells out to PowerShell to read the clipboard.
+- Todo lists: `- [ ] task` lines in any note are tasks, optionally with a due date
+  (`@2027-01-15`). `:hxwiki-todo-list` shows all open ones, overdue first, then per note;
+  `:hxwiki-todo-add` adds one to a project note (`projects/<name>.md`) from any file;
+  `:hxwiki-todo-toggle` ticks the one on the cursor's line.
+- Sync: `:hxwiki-sync` commits the vault, pulls with rebase and pushes, in the background. On a
+  conflict it pushes nothing and leaves your notes as they were.
 - Configurable vault root (defaults to `~/hxwiki`).
 - Configurable paste-image folder name (defaults to `assets`).
 - "Back" navigation is Helix's native jumplist (`Ctrl-o` / `Ctrl-i`) — nothing to configure.
@@ -94,13 +100,15 @@ from scratch. Note that only symbols listed in your own `helix.scm`'s `provide` 
 
 ## Code layout
 
-The plugin is split across two files:
+The plugin is split across four files:
 
 - `hxwiki-core.scm` — vault path handling, `[[link]]` scanning/resolution, and the
   rename-with-link-update machinery. Pure Steel with no Helix dependency, so it can be `require`d
   and exercised directly under a bare `steel` process (see [Tests](#tests) below).
+- `hxwiki-todo-core.scm` — finding, ordering, and adding tasks. Helix-independent too.
+- `hxwiki-sync-core.scm` — the git side of `:hxwiki-sync`. Helix-independent too.
 - `hxwiki.scm` — the thin Helix-facing layer: reads the current buffer/cursor, wires up the
-  `:hxwiki-*` typable commands, and calls into `hxwiki-core.scm` for the actual logic.
+  `:hxwiki-*` typable commands, and calls into the core files for the actual logic.
 
 ## Tests
 
@@ -125,6 +133,18 @@ worth switching to if this outgrows what a ~60-line harness can do.
 | `:hxwiki-diary-today`        | Open/create today's diary entry (`diary/YYYY/MM/DD.md`)           |
 | `:hxwiki-follow-or-create`   | Follow the `[[link]]` under the cursor, creating it if needed     |
 | `:hxwiki-rename <new-name>`  | Rename the current note and update `[[links]]` to it vault-wide   |
+| `:hxwiki-todo-list`          | List all open tasks; `Enter` jumps to one, `Esc` closes           |
+| `:hxwiki-todo-add [[project:] task]` | Add a task; prompts when called without arguments         |
+| `:hxwiki-todo-toggle`        | Toggle the task on the current line                               |
+| `:hxwiki-sync`               | Commit, pull with rebase, and push the vault                      |
+
+`:hxwiki-todo-add` picks the note like this: the project named by the prefix, else the one matching
+the current file or working directory (anywhere under `~/dev/foo` means `projects/foo.md`), else
+today's diary entry. The task goes into that note's `## Todo` section, created if missing. A note
+with unsaved changes is never written to; save it first.
+
+`:hxwiki-sync` needs the vault to be the root of its own git repository, with an upstream branch.
+Git can't prompt from inside Helix, so credentials must already work without asking.
 
 `set-hxwiki-root!` is a Scheme function (not a typable command), for use in your `init.scm`:
 
@@ -142,9 +162,23 @@ See [`keybindings-example.scm`](./keybindings-example.scm). The defaults it sets
 | `space w w`          | normal (global)     | `:hxwiki-index`               |
 | `space w d`          | normal (global)     | `:hxwiki-diary-today`         |
 | `Enter`              | normal, `.md` only  | `:hxwiki-follow-or-create`    |
+| `space W t`          | normal (global)     | `:hxwiki-todo-list`           |
+| `space W a`          | normal (global)     | `:hxwiki-todo-add`            |
+| `space W x`          | normal (global)     | `:hxwiki-todo-toggle`         |
+| `space W s`          | normal (global)     | `:hxwiki-sync`                |
 
 These are merged onto Helix's default keymap (via `add-global-keybinding` /
 `deep-copy-global-keybindings` + `merge-keybindings`), so built-in bindings are unaffected.
+
+## Contributing
+
+Work on a branch: `feat/<name>` for features. Record every user-visible change with
+[changie](https://changie.dev) and commit the generated file along with the code:
+
+```sh
+changie new                            # asks for the kind and a one-line description
+changie batch auto && changie merge    # on release: picks the version, updates CHANGELOG.md
+```
 
 ## Known limitations
 

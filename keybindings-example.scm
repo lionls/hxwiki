@@ -28,6 +28,13 @@
 (keymap (global)
   (normal (space (w (w ":hxwiki-index") (d ":hxwiki-diary-today") (p ":hxwiki-paste-image")))))
 
+;; Capital W, as space w t and space w s are Helix's own window commands:
+;; space W t -> list open todos     space W a -> add a todo
+;; space W x -> tick/untick a todo  space W s -> sync the vault with git
+(keymap (global)
+  (normal (space (W (t ":hxwiki-todo-list") (a ":hxwiki-todo-add")
+                    (x ":hxwiki-todo-toggle") (s ":hxwiki-sync")))))
+
 ;; Enter (normal mode), only in .md files, follows/creates the [[link]] under the cursor
 (define md-keybindings (deep-copy-global-keybindings))
 (merge-keybindings md-keybindings (keymap (normal (ret ":hxwiki-follow-or-create"))))
