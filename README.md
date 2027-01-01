@@ -35,6 +35,8 @@ Helix (Helix does not have a stable plugin API yet). Tested on Windows only so f
   ones: overdue, today, then per note;
   `:hxwiki-todo-add` adds one to a project note (`projects/<name>.md`) from any file;
   `:hxwiki-todo-toggle` ticks the one on the cursor's line.
+- Done log: ticking a task adds `- 10:15 Done: [[/projects/foo]] the task` to the `## Log` section
+  of today's diary entry; unticking it the same day removes the line again.
 - Sync: `:hxwiki-sync` commits the vault, pulls with rebase and pushes, in the background. On a
   conflict it pushes nothing and leaves your notes as they were.
 - Configurable vault root (defaults to `~/hxwiki`).
@@ -207,6 +209,8 @@ changie batch auto && changie merge    # on release: picks the version, updates 
 
 ## Known limitations
 
+- Undoing a tick with `u` doesn't remove its line from the diary's log, as that's another file.
+  Untick the task with `:hxwiki-todo-toggle` instead.
 - Steel does not currently expose a general-purpose regex library to scripts, so
   `[[link]]` detection is a small hand-written scanner over the whole buffer text rather than a
   regex match.

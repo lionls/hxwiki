@@ -38,6 +38,7 @@
          write-string-to-file!
          rewrite-link-name
          rewrite-links-in-text
+         anchor-links
          update-links-in-vault!
          assets-dir-for
          unique-path
@@ -311,6 +312,26 @@
                 (build (cdr spans) content-end (string-append acc prefix new-name) #t))
               (build (cdr spans) cursor acc changed)))))
   (build (scan-links text) 0 "" #f))
+
+;; `text`, taken from the note at `file-path`, with its relative [[links]]
+;; anchored to the wiki root, so that it can be pasted into any other note.
+(define (anchor-links text file-path)
+  (define base-dir (or (path-parent file-path) *wiki-root*))
+  (define (anchored name)
+    (if (starts-with? name "/")
+        name
+        (let ([target (string-join (collapse-segments
+                                    (path-segments (link-name->path-from base-dir name)))
+                                   "/")])
+          (string-append "/" (path->root-relative target)))))
+  (define (build spans cursor acc)
+    (if (null? spans)
+        (string-append acc (substring text cursor (string-length text)))
+        (let ([start (cadr (car spans))] [end (caddr (car spans))])
+          (build (cdr spans)
+                 end
+                 (string-append acc (substring text cursor start) (anchored (substring text start end)))))))
+  (build (scan-links text) 0 ""))
 
 ;; Rewrites every [[link]] across all .md files under *wiki-root* that
 ;; resolves to `old-abs` so it resolves to `new-abs` instead. Returns the
