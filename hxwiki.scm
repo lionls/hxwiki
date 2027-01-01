@@ -28,12 +28,14 @@
 (require "helix/editor.scm")
 (require "helix/misc.scm")
 (require "helix/components.scm")
+(require "helix/ext.scm")
 (require (prefix-in helix. "helix/commands.scm"))
 (require (prefix-in helix.static. "helix/static.scm"))
 (require-builtin helix/core/text as text.)
 (require-builtin steel/time)
 (require "hxwiki-core.scm")
 (require "hxwiki-todo-core.scm")
+(require "hxwiki-sync-core.scm")
 
 (provide hxwiki-index
          hxwiki-diary-today
@@ -43,6 +45,7 @@
          hxwiki-todo-toggle
          hxwiki-todo-add
          hxwiki-todo-list
+         hxwiki-sync
          set-hxwiki-root!
          set-hxwiki-assets-dir-name!)
 
@@ -349,3 +352,39 @@
                                        (TodoList (list->vector rows) (box 1) (box 0))
                                        render-todo-list
                                        (hash "handle_event" handle-todo-list-event)))))
+
+;; --- sync ---
+
+(define *syncing* (box #f))
+
+;; Shows what the sync pulled in. Notes edited meanwhile are left alone;
+;; Helix itself warns before overwriting a file that changed on disk.
+(define (reload-clean-notes!)
+  (for-each (lambda (d)
+              (when (and (path-exists? (car d)) (not (editor-document-dirty? (cdr d))))
+                (editor-document-reload (cdr d))))
+            (vault-docs)))
+
+;;@doc
+;; Commits all notes, pulls with rebase and pushes, in the background. On a
+;; conflict nothing is pushed and the notes stay as they were.
+(define (hxwiki-sync)
+  (define unsaved (filter (lambda (d) (editor-document-dirty? (cdr d))) (vault-docs)))
+  (cond
+    [(unbox *syncing*) (set-status! "Already syncing")]
+    [(not (null? unsaved))
+     (set-error! (string-append "Not synced: save " (file-name (car (car unsaved))) " first"))]
+    [else
+     (define root (wiki-root))
+     (set-box! *syncing* #t)
+     (set-status! "Syncing notes...")
+     (spawn-native-thread
+      (lambda ()
+        (define result
+          (with-handler (lambda (e) (cons 'error (string-append "Sync failed: " (to-string e))))
+                        (sync-vault! root)))
+        (hx.with-context
+         (lambda ()
+           (set-box! *syncing* #f)
+           (if (equal? (car result) 'ok) (set-status! (cdr result)) (set-error! (cdr result)))
+           (reload-clean-notes!)))))]))
