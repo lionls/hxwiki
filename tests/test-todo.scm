@@ -36,6 +36,20 @@
 (check-false! "impossible month" (task-due "@2027-13-01"))
 (check-false! "too many digits" (task-due "@2027-01-155"))
 
+;;;; Changing a task line ;;;;
+
+(check-true! "picked" (task-picked? "! call"))
+(check-false! "an image is not picked" (task-picked? "![](a.png)"))
+(check-equal! "tick" (toggle-done "  - [ ] a [ ]") "  - [x] a [ ]")
+(check-equal! "untick" (toggle-done "- [X] a\r") "- [ ] a\r")
+(check-equal! "pick" (toggle-picked "- [ ] a @2027-01-15\r") "- [ ] ! a @2027-01-15\r")
+(check-equal! "unpick" (toggle-picked "* [ ] ! a") "* [ ] a")
+(check-equal! "unpick without a space" (toggle-picked "- [ ] !a") "- [ ] a")
+(check-equal! "update one line" (update-task "x\n- [ ] a\n- [ ] a\n" 3 "a" toggle-done)
+              "x\n- [ ] a\n- [x] a\n")
+(check-false! "line now holds another task" (update-task "- [ ] b\n" 1 "a" toggle-done))
+(check-false! "line is gone" (update-task "x" 5 "a" toggle-done))
+
 ;;;; Collecting and ordering ;;;;
 
 (define vault "tests/tmp-todo")
@@ -45,18 +59,18 @@
 (set-hxwiki-root! vault)
 (define foo (string-append vault "/projects/foo.md"))
 (define acme (string-append vault "/projects/clients/acme.md"))
-(write-string-to-file! foo "# foo\n- [ ] undated\n- [x] done\n- [ ] soon @2027-02-01\n- [ ] \n")
+(write-string-to-file! foo "# foo\n- [ ] undated\n- [x] done\n- [ ] soon @2027-02-01\n- [ ] \n- [ ] ! picked\n- [ ] ! picked late @2026-12-02\n")
 (write-string-to-file! acme "```\n- [ ] example\n```\n- [ ] late @2026-12-01\n- [ ] today @2027-01-01\n")
 
 (define todos (collect-open-tasks read-file-to-string))
-(check-equal! "skips done, empty and fenced tasks" (length todos) 4)
+(check-equal! "skips done, empty and fenced tasks" (length todos) 6)
 (define rows
   (map (lambda (r) (if (string? r) r (list (todo-text r) (todo-line r))))
        (todo-rows todos "2027-01-01")))
-(check-equal! "overdue first, then per note by due date"
+(check-equal! "overdue, today, then per note by due date"
               rows
-              '("Overdue" ("late @2026-12-01" 4)
-                "projects/clients/acme" ("today @2027-01-01" 5)
+              '("Overdue" ("late @2026-12-01" 4) ("! picked late @2026-12-02" 7)
+                "Today" ("today @2027-01-01" 5) ("! picked" 6)
                 "projects/foo" ("soon @2027-02-01" 4) ("undated" 2)))
 (check-equal! "no tasks, no rows" (todo-rows '() "2027-01-01") '())
 (check-equal! "read-note can supply unsaved text"

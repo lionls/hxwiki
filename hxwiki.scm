@@ -63,13 +63,17 @@
 
 ;; --- commands ---
 
+;; The @doc of every command is a single line: Helix sizes the popup that
+;; lists the keys of a menu by its number of keys, so longer ones would push
+;; other keys out of view.
+
 ;;@doc
-;; Opens (or creates) the wiki's index.md
+;; Open the wiki's start page, index.md
 (define (hxwiki-index)
   (helix.open (string-append (wiki-root) "/index.md")))
 
 ;;@doc
-;; Opens (or creates) today's diary entry, at diary/YYYY/MM/DD.md
+;; Open today's diary note (diary/YYYY/MM/DD.md)
 (define (hxwiki-diary-today)
   (define date (local-time/now! "%Y-%m-%d"))
   (define date-path (local-time/now! "%Y/%m/%d"))
@@ -82,8 +86,7 @@
     (helix.static.insert_string (string-append "# " date "\n\n"))))
 
 ;;@doc
-;; Follows the [[...]] link under the cursor, creating the target file if it
-;; doesn't exist yet
+;; Follow the [[link]] under the cursor, creating the note if needed
 (define (hxwiki-follow-or-create)
   (define text (current-doc-text))
   (define pos (cursor-position))
@@ -94,11 +97,12 @@
         (helix.open target))
       (set-status! "No [[link]] under the cursor")))
 
-;;@doc
 ;; Renames the current note to <new-name> (same syntax as a [[link]] name:
 ;; "/"-prefixed to anchor it to the wiki root, otherwise relative to the
 ;; current note's directory) and rewrites every [[link]] across the vault
 ;; that pointed at it. The note being renamed must already be saved to disk.
+;;@doc
+;; Rename this note and update all links to it: <new-name>
 (define (hxwiki-rename . args)
   (if (null? args)
       (set-status! "Usage: :hxwiki-rename <new-name>")
@@ -125,12 +129,13 @@
                                  (number->string updated)
                                  " note(s) updated)"))]))]))))
 
-;;@doc
 ;; Saves the image currently on the OS clipboard into a folder next to the
 ;; current note (named by (wiki-assets-dir-name), "assets" by default --
 ;; override with set-hxwiki-assets-dir-name!) and inserts a ![](...) link to
 ;; it at the cursor. The current buffer must already be a saved note.
 ;; Windows only for now.
+;;@doc
+;; Paste the clipboard image into this note (Windows only)
 (define (hxwiki-paste-image)
   (define doc-path (current-doc-path))
   (if (not (and doc-path (is-file? doc-path)))
@@ -173,7 +178,7 @@
 ;; --- todo commands ---
 
 ;;@doc
-;; Toggles the task on the cursor's line between "- [ ]" and "- [x]"
+;; Tick or untick the task on this line: [ ] <-> [x]
 (define (hxwiki-todo-toggle)
   (define rope (editor->text (editor->doc-id (editor-focus))))
   (define line-number (helix.static.get-current-line-number))
@@ -201,32 +206,42 @@
   (define doc (current-doc-path))
   (or (and doc (project-for-path doc names)) (project-for-path (helix.static.get-helix-cwd) names)))
 
+;; Applies `change` (text -> text, or #f to give up) to the note at `path` and
+;; refreshes its buffer. Returns #f on success, else why nothing was written:
+;; writing underneath unsaved edits would make one of the two lose.
+(define (edit-note! path new-note-text change)
+  (define doc (find-doc (open-docs) path))
+  (if (and doc (editor-document-dirty? doc))
+      (string-append "Not changed: save " (path->root-relative path) " first")
+      (let ([text (change (if (path-exists? path) (read-file-to-string path) new-note-text))])
+        (cond
+          [text
+           (ensure-parent-dir! path)
+           (write-string-to-file! path text)
+           (when doc (editor-document-reload doc))
+           #f]
+          [else (string-append (path->root-relative path) " has changed; reopen the list")]))))
+
 (define (add-todo! input)
   (define names (project-names))
   (define parsed (split-project-prefix input names))
   (define project (or (car parsed) (default-project names)))
   (define path (if project (project-path project) (diary-path)))
-  (define doc (find-doc (open-docs) path))
-  (cond
-    [(string=? (cdr parsed) "") (set-status! "Nothing to add")]
-    ;; Writing the file underneath unsaved edits would make one of them lose
-    [(and doc (editor-document-dirty? doc))
-     (set-error! (string-append "Not added: save " (path->root-relative path) " first"))]
-    [else
-     (define text
-       (if (path-exists? path)
-           (read-file-to-string path)
-           (string-append "# " (today) "\n")))
-     (ensure-parent-dir! path)
-     (write-string-to-file! path (add-task-to-text text (cdr parsed)))
-     (when doc (editor-document-reload doc))
-     (set-status! (string-append "Added to " (path->root-relative path)))]))
+  (define task (cdr parsed))
+  (if (string=? task "")
+      (set-status! "Nothing to add")
+      (let ([problem (edit-note! path
+                                 (string-append "# " (today) "\n")
+                                 (lambda (text) (add-task-to-text text task)))])
+        (if problem
+            (set-error! problem)
+            (set-status! (string-append "Added to " (path->root-relative path)))))))
 
+;; Without a "project:" prefix the task goes to the project matching the
+;; current file or working directory, else to today's diary. Prompts when called
+;; without arguments.
 ;;@doc
-;; Adds a task to a project note's "Todo" section, from any file:
-;; `:hxwiki-todo-add [project:] task`. Without a project it goes to the one
-;; matching the current file or working directory, else to today's diary.
-;; Prompts when called without arguments.
+;; Add a task from anywhere: [project:] task [@YYYY-MM-DD]
 (define (hxwiki-todo-add . args)
   (if (null? args)
       (push-component! (prompt "Todo ([project:] task): " add-todo!))
@@ -236,23 +251,93 @@
 
 (define LIST-NAME "hxwiki-todo-list")
 
-;; `rows` is a vector of headings (strings) and todos; `selected` and `top`
-;; are boxed row indices.
-(struct TodoList (rows selected top))
+;; All fields are boxes except `project`, the name of the project Tab narrows
+;; the list to (or #f). `rows` is a vector of headings (strings) and todos;
+;; `selected` and `top` are row indices; `ticked` holds the todos ticked since
+;; the rows were read, which stay visible so a slip can be undone.
+(struct TodoList (project scoped rows selected top ticked))
 
-(define (row-at state i) (vector-ref (TodoList-rows state) i))
+;; Unsaved notes are read as they look in the editor, so that line numbers
+;; match what Enter jumps to.
+(define (read-rows project)
+  (define docs (vault-docs))
+  (define (read-note path)
+    (define doc (find-doc docs path))
+    (if doc (text.rope->string (editor->text doc)) (read-file-to-string path)))
+  (define todos (collect-open-tasks read-note))
+  (define shown
+    (if project
+        (filter (lambda (t) (paths-equal? (todo-path t) (project-path project))) todos)
+        todos))
+  (list->vector (todo-rows shown (today))))
+
+(define (row-count state) (vector-length (unbox (TodoList-rows state))))
+(define (row-at state i) (vector-ref (unbox (TodoList-rows state)) i))
+
+;; The selected todo, or #f if the list is empty.
+(define (selected-todo state)
+  (if (= (row-count state) 0) #f (row-at state (unbox (TodoList-selected state)))))
+
+(define (same-todo? a b)
+  (and (string=? (todo-path a) (todo-path b)) (= (todo-line a) (todo-line b))))
+
+(define (ticked? state t)
+  (not (null? (filter (lambda (other) (same-todo? t other)) (unbox (TodoList-ticked state))))))
 
 ;; The nearest task row from `i` (inclusive) in direction `step`, or #f.
 (define (next-task state i step)
   (cond
-    [(or (< i 0) (>= i (vector-length (TodoList-rows state)))) #f]
+    [(or (< i 0) (>= i (row-count state))) #f]
     [(string? (row-at state i)) (next-task state (+ i step) step)]
     [else i]))
 
 (define (select! state i step)
   (define target (next-task state i step))
-  (when target (set-box! (TodoList-selected state) target))
-  event-result/consume)
+  (when target (set-box! (TodoList-selected state) target)))
+
+;; Reads the notes again, keeping `t` (a todo or #f) selected if it's listed.
+(define (refresh! state t)
+  (set-box! (TodoList-rows state)
+            (read-rows (and (unbox (TodoList-scoped state)) (TodoList-project state))))
+  (set-box! (TodoList-ticked state) '())
+  (set-box! (TodoList-selected state) 0)
+  (set-box! (TodoList-top state) 0)
+  (select! state 0 1)
+  (when t
+    (let loop ([i 0])
+      (when (< i (row-count state))
+        (define row (row-at state i))
+        (if (and (not (string? row)) (same-todo? row t))
+            (set-box! (TodoList-selected state) i)
+            (loop (+ i 1)))))))
+
+(define (edit-todo! t change)
+  (edit-note! (todo-path t) "" (lambda (text) (update-task text (todo-line t) (todo-text t) change))))
+
+(define (tick-selected! state)
+  (define t (selected-todo state))
+  (when t
+    (define problem (edit-todo! t toggle-done))
+    (define ticked (unbox (TodoList-ticked state)))
+    (cond
+      [problem (set-error! problem)]
+      [(ticked? state t)
+       (set-box! (TodoList-ticked state)
+                 (filter (lambda (other) (not (same-todo? t other))) ticked))]
+      [else (set-box! (TodoList-ticked state) (cons t ticked))])))
+
+(define (pick-selected! state)
+  (define t (selected-todo state))
+  (when (and t (not (ticked? state t)))
+    (define problem (edit-todo! t toggle-picked))
+    (if problem (set-error! problem) (refresh! state t))))
+
+(define (toggle-scope! state)
+  (cond
+    [(TodoList-project state)
+     (set-box! (TodoList-scoped state) (not (unbox (TodoList-scoped state))))
+     (refresh! state (selected-todo state))]
+    [else (set-status! "No project note matches this file or folder")]))
 
 (define (clip s width)
   (cond
@@ -265,51 +350,74 @@
 (define (scroll! state height)
   (define selected (unbox (TodoList-selected state)))
   (define first-wanted
-    (if (string? (row-at state (- selected 1))) (- selected 1) selected))
+    (if (and (> selected 0) (string? (row-at state (- selected 1)))) (- selected 1) selected))
   (define top (unbox (TodoList-top state)))
   (define lowest (+ 1 (- selected height)))
   (set-box! (TodoList-top state) (max (min top first-wanted) lowest 0)))
 
+(define (list-title state)
+  (string-append " Todos: "
+                 (if (unbox (TodoList-scoped state)) (TodoList-project state) "all notes")
+                 " "))
+
+(define (list-help state)
+  (string-append " Enter open  x done  ! today  "
+                 (cond
+                   [(unbox (TodoList-scoped state)) "Tab all notes  "]
+                   [(TodoList-project state)
+                    (string-append "Tab only " (TodoList-project state) "  ")]
+                   [else ""])
+                 "Esc close "))
+
+;; The note is named where the section heading doesn't already do so
+(define (row-label state t now)
+  (string-append (if (ticked? state t) "✓ " "  ")
+                 (todo-text t)
+                 (if (or (todo-overdue? t now) (todo-for-today? t now))
+                     (string-append "  (" (todo-note t) ")")
+                     "")))
+
 (define (render-todo-list state rect frame)
   (define width (min 100 (- (area-width rect) 4)))
-  (define height (min (+ 2 (vector-length (TodoList-rows state))) (- (area-height rect) 4)))
+  (define height (min (+ 2 (max 1 (row-count state))) (- (area-height rect) 4)))
   (when (and (> width 10) (> height 2))
     (define x (+ (area-x rect) (quotient (- (area-width rect) width) 2)))
     (define y (+ (area-y rect) (quotient (- (area-height rect) height) 2)))
+    (define inner (- width 4))
     (define box-area (area x y width height))
     (define base (theme-scope-ref "ui.popup"))
     (define normal (theme-scope-ref "ui.text"))
     (define now (today))
     (buffer/clear-with frame box-area base)
     (block/render frame box-area (make-block base normal "all" "rounded"))
-    (frame-set-string! frame (+ x 2) y (clip " Todos - Enter: open, Esc: close " (- width 4)) normal)
-    (scroll! state (- height 2))
+    (frame-set-string! frame (+ x 2) y (clip (list-title state) inner) normal)
+    (frame-set-string! frame (+ x 2) (+ y height -1) (clip (list-help state) inner) normal)
+    (if (= (row-count state) 0)
+        (frame-set-string! frame (+ x 2) (+ y 1) (clip "No open todos" inner) normal)
+        (scroll! state (- height 2)))
     (define top (unbox (TodoList-top state)))
     (let loop ([line 0])
       (define i (+ top line))
-      (when (and (< line (- height 2)) (< i (vector-length (TodoList-rows state))))
+      (when (and (< line (- height 2)) (< i (row-count state)))
         (define row (row-at state i))
         (define row-y (+ y 1 line))
-        (define inner (- width 4))
-        (cond
-          [(string? row)
-           (frame-set-string! frame (+ x 2) row-y (clip row inner) (theme-scope-ref "markup.heading"))]
-          [else
-           (define due (todo-due row))
-           (define late (and due (string<? due now)))
-           (define label
-             (string-append "  "
-                            (todo-text row)
-                            (if late (string-append "  (" (todo-note row) ")") "")))
-           (define selected (= i (unbox (TodoList-selected state))))
-           (when selected
-             (buffer/clear-with frame (area (+ x 1) row-y (- width 2) 1) (theme-scope-ref "ui.menu.selected")))
-           (frame-set-string! frame (+ x 2) row-y (clip label inner)
-                              (cond
-                                [selected (theme-scope-ref "ui.menu.selected")]
-                                [late (theme-scope-ref "error")]
-                                [(equal? due now) (theme-scope-ref "warning")]
-                                [else normal]))])
+        (define selected (= i (unbox (TodoList-selected state))))
+        (when selected
+          (buffer/clear-with frame
+                             (area (+ x 1) row-y (- width 2) 1)
+                             (theme-scope-ref "ui.menu.selected")))
+        (if (string? row)
+            (frame-set-string! frame (+ x 2) row-y (clip row inner) (theme-scope-ref "markup.heading"))
+            (frame-set-string! frame
+                               (+ x 2)
+                               row-y
+                               (clip (row-label state row now) inner)
+                               (cond
+                                 [selected (theme-scope-ref "ui.menu.selected")]
+                                 [(ticked? state row) (theme-scope-ref "comment")]
+                                 [(todo-overdue? row now) (theme-scope-ref "error")]
+                                 [(todo-for-today? row now) (theme-scope-ref "warning")]
+                                 [else normal])))
         (loop (+ line 1))))))
 
 (define (open-todo! t)
@@ -318,38 +426,42 @@
 
 (define (handle-todo-list-event state event)
   (define selected (unbox (TodoList-selected state)))
+  (define last-row (- (row-count state) 1))
   (define char (key-event-char event))
+  (define (key? c) (equal? char c))
   (cond
     [(not (key-event? event)) event-result/ignore]
-    [(or (key-event-escape? event) (equal? char #\q)) event-result/close]
+    [(or (key-event-escape? event) (key? #\q)) event-result/close]
     [(key-event-enter? event)
-     (define t (row-at state selected))
-     (enqueue-thread-local-callback (lambda () (open-todo! t)))
+     (define t (selected-todo state))
+     (when t (enqueue-thread-local-callback (lambda () (open-todo! t))))
      event-result/close]
-    [(or (key-event-down? event) (equal? char #\j)) (select! state (+ selected 1) 1)]
-    [(or (key-event-up? event) (equal? char #\k)) (select! state (- selected 1) -1)]
-    [(key-event-page-down? event)
-     (select! state (min (+ selected 10) (- (vector-length (TodoList-rows state)) 1)) 1)]
-    [(or (key-event-page-up? event) (equal? char #\g)) (select! state (if (equal? char #\g) 0 (max 0 (- selected 10))) 1)]
-    [(equal? char #\G) (select! state (- (vector-length (TodoList-rows state)) 1) -1)]
-    [else event-result/consume]))
+    [else
+     (cond
+       [(or (key-event-down? event) (key? #\j)) (select! state (+ selected 1) 1)]
+       [(or (key-event-up? event) (key? #\k)) (select! state (- selected 1) -1)]
+       [(key-event-page-down? event) (select! state (min (+ selected 10) last-row) 1)]
+       [(key-event-page-up? event) (select! state (max (- selected 10) 0) 1)]
+       [(key? #\g) (select! state 0 1)]
+       [(key? #\G) (select! state last-row -1)]
+       [(key? #\x) (tick-selected! state)]
+       [(key? #\!) (pick-selected! state)]
+       [(key-event-tab? event) (toggle-scope! state)])
+     event-result/consume]))
 
+;; Lists the open tasks of every note: overdue ones first, then today's, then
+;; by note. Tab narrows the list to the project matching the current file or
+;; working directory.
 ;;@doc
-;; Lists the open tasks of every note: overdue ones first, then by note.
-;; Enter jumps to the task; j/k or the arrows move; Esc or q closes.
+;; List open tasks: overdue, today, then by note (Tab: this project)
 (define (hxwiki-todo-list)
-  (define docs (vault-docs))
-  ;; Unsaved notes are listed as they look in the editor, so that line
-  ;; numbers match what Enter jumps to
-  (define (read-note path)
-    (define doc (find-doc docs path))
-    (if doc (text.rope->string (editor->text doc)) (read-file-to-string path)))
-  (define rows (todo-rows (collect-open-tasks read-note) (today)))
-  (if (null? rows)
+  (define state
+    (TodoList (default-project (project-names)) (box #f) (box (vector)) (box 0) (box 0) (box '())))
+  (refresh! state #f)
+  (if (= (row-count state) 0)
       (set-status! "No open todos")
-      ;; Row 0 is always a heading, so the first task is row 1
       (push-component! (new-component! LIST-NAME
-                                       (TodoList (list->vector rows) (box 1) (box 0))
+                                       state
                                        render-todo-list
                                        (hash "handle_event" handle-todo-list-event)))))
 
@@ -365,9 +477,10 @@
                 (editor-document-reload (cdr d))))
             (vault-docs)))
 
+;; Runs in the background. On a conflict nothing is pushed and the notes stay
+;; as they were.
 ;;@doc
-;; Commits all notes, pulls with rebase and pushes, in the background. On a
-;; conflict nothing is pushed and the notes stay as they were.
+;; Sync notes with git: commit, pull, push
 (define (hxwiki-sync)
   (define unsaved (filter (lambda (d) (editor-document-dirty? (cdr d))) (vault-docs)))
   (cond
