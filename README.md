@@ -23,7 +23,8 @@ Helix (Helix does not have a stable plugin API yet). Tested on Windows only so f
   name syntax, so it can also move the note into a different/new subdirectory) and rewrites every
   `[[link]]` across the whole vault that pointed at it, preserving each link's own style (root- vs
   directory-relative, and whether it spelled out `.md`).
-- Daily diary: one command opens/creates today's entry, organized as `diary/YYYY/MM/DD.md`.
+- Daily diary: one command opens/creates today's entry, organized as `diary/YYYY/MM/DD.md` by
+  default. New entries start from `templates/diary.md` in the vault, if there is one.
 - Wiki index: one command opens the vault's `index.md`.
 - Paste-image: `:hxwiki-paste-image` saves whatever image is on the OS clipboard into a folder
   next to the current note (a sibling of the `.md` file, not a single vault-wide folder) and
@@ -164,6 +165,18 @@ Git can't prompt from inside Helix, so credentials must already work without ask
 (set-hxwiki-root! "~/hxwiki")          ; "~" expands to the user's home directory
 (set-hxwiki-root! "E:/notes/vault")    ; or an absolute path
 ```
+
+### Diary
+
+```scheme
+(set-hxwiki-diary-format! "%Y-%m-%d")  ; diary/2027-01-15.md instead of diary/2027/01/15.md
+```
+
+The format is a strftime pattern. Changing it doesn't move existing entries.
+
+`templates/diary.md` in the vault is an ordinary Markdown note that new entries are copied from.
+`{{date}}` becomes `2027-01-15` and `{{weekday}}` becomes `Friday`. Tasks in `templates/` don't
+show up in the todo list.
 
 ## Suggested keybindings
 

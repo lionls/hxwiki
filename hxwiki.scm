@@ -47,6 +47,7 @@
          hxwiki-todo-list
          hxwiki-sync
          set-hxwiki-root!
+         set-hxwiki-diary-format!
          set-hxwiki-assets-dir-name!)
 
 ;; --- helpers ---
@@ -72,18 +73,24 @@
 (define (hxwiki-index)
   (helix.open (string-append (wiki-root) "/index.md")))
 
+;; Today's diary note, named by set-hxwiki-diary-format!
+(define (diary-path)
+  (string-append (wiki-root) "/diary/" (local-time/now! (wiki-diary-format)) ".md"))
+
+(define (new-diary-text)
+  (fill-template (diary-template) (local-time/now! "%Y-%m-%d") (local-time/now! "%A")))
+
 ;;@doc
-;; Open today's diary note (diary/YYYY/MM/DD.md)
+;; Open today's diary note (new ones start from templates/diary.md)
 (define (hxwiki-diary-today)
-  (define date (local-time/now! "%Y-%m-%d"))
-  (define date-path (local-time/now! "%Y/%m/%d"))
-  (define rel (string-append "diary/" date-path ".md"))
-  (define full (string-append (wiki-root) "/" rel))
-  (define is-new (not (path-exists? full)))
-  (ensure-parent-dir! full)
-  (helix.open full)
-  (when is-new
-    (helix.static.insert_string (string-append "# " date "\n\n"))))
+  (define path (diary-path))
+  (define is-new (not (path-exists? path)))
+  ;; Opened before but not saved yet: the buffer already holds the template
+  (define open-already (find-doc (open-docs) path))
+  (ensure-parent-dir! path)
+  (helix.open path)
+  (when (and is-new (not open-already))
+    (helix.static.insert_string (new-diary-text))))
 
 ;;@doc
 ;; Follow the [[link]] under the cursor, creating the note if needed
@@ -197,9 +204,6 @@
 
 (define (today) (local-time/now! "%Y-%m-%d"))
 
-(define (diary-path)
-  (string-append (wiki-root) "/diary/" (local-time/now! "%Y/%m/%d") ".md"))
-
 ;; Where a task without a "project:" prefix goes: the project of the current
 ;; file, else of Helix's working directory, else #f (today's diary).
 (define (default-project names)
@@ -231,7 +235,7 @@
   (if (string=? task "")
       (set-status! "Nothing to add")
       (let ([problem (edit-note! path
-                                 (string-append "# " (today) "\n")
+                                 (new-diary-text)
                                  (lambda (text) (add-task-to-text text task)))])
         (if problem
             (set-error! problem)
