@@ -19,6 +19,11 @@
          set-hxwiki-root!
          wiki-assets-dir-name
          set-hxwiki-assets-dir-name!
+         wiki-diary-format
+         set-hxwiki-diary-format!
+         templates-dir
+         diary-template
+         fill-template
          path-parent
          ensure-parent-dir!
          scan-links
@@ -76,6 +81,30 @@
   (set! *wiki-assets-dir-name* name))
 
 (define (wiki-assets-dir-name) *wiki-assets-dir-name*)
+
+;; --- diary ---
+
+(define *wiki-diary-format* "%Y/%m/%d")
+
+;;@doc
+;; Sets how diary notes are named, as a strftime pattern below the vault's
+;; diary/ folder and without ".md", e.g. "%Y-%m-%d" for diary/2027-01-15.md.
+;; Defaults to "%Y/%m/%d", a folder per year and month.
+(define (set-hxwiki-diary-format! format)
+  (set! *wiki-diary-format* format))
+
+(define (wiki-diary-format) *wiki-diary-format*)
+
+(define (templates-dir) (string-append *wiki-root* "/templates"))
+
+;; The text new diary notes start from: templates/diary.md in the vault if it
+;; exists, else just a heading.
+(define (diary-template)
+  (define path (string-append (templates-dir) "/diary.md"))
+  (if (path-exists? path) (read-file-to-string path) "# {{date}}\n"))
+
+(define (fill-template template date weekday)
+  (string-replace (string-replace template "{{date}}" date) "{{weekday}}" weekday))
 
 ;; --- path helpers ---
 

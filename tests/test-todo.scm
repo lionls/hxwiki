@@ -62,8 +62,12 @@
 (write-string-to-file! foo "# foo\n- [ ] undated\n- [x] done\n- [ ] soon @2027-02-01\n- [ ] \n- [ ] ! picked\n- [ ] ! picked late @2026-12-02\n")
 (write-string-to-file! acme "```\n- [ ] example\n```\n- [ ] late @2026-12-01\n- [ ] today @2027-01-01\n")
 
+(create-directory! (string-append vault "/templates"))
+(write-string-to-file! (string-append vault "/templates/diary.md")
+                       "# {{weekday}} {{date}}\n\n- [ ] in a template\n")
+
 (define todos (collect-open-tasks read-file-to-string))
-(check-equal! "skips done, empty and fenced tasks" (length todos) 6)
+(check-equal! "skips done, empty, fenced and template tasks" (length todos) 6)
 (define rows
   (map (lambda (r) (if (string? r) r (list (todo-text r) (todo-line r))))
        (todo-rows todos "2027-01-01")))
@@ -110,5 +114,13 @@
 (check-equal! "code directory named after it" (project-for-path "/u/dev/foo/src/x.rs" names) "foo")
 (check-false! "unrelated path" (project-for-path "/u/dev/bar/x.rs" names))
 
+;;;; Diary template ;;;;
+
+(check-equal! "template from the vault"
+              (fill-template (diary-template) "2027-01-01" "Friday")
+              "# Friday 2027-01-01\n\n- [ ] in a template\n")
 (delete-directory! vault)
+(check-equal! "default template"
+              (fill-template (diary-template) "2027-01-01" "Friday")
+              "# 2027-01-01\n")
 (summarize! "todo")
