@@ -24,6 +24,7 @@
          templates-dir
          diary-template
          fill-template
+         project-template
          path-parent
          ensure-parent-dir!
          scan-links
@@ -223,6 +224,19 @@
       [(string=? (car segs) "..") (go (cdr segs) stack)]
       [else (go (cdr segs) (cons (car segs) stack))]))
   (go segs '()))
+
+;; The text a new note at `path` starts from if it's a project, i.e. below
+;; projects/ in the vault: templates/project.md, with {{name}} replaced by the
+;; note's file name. #f for other notes, or without such a template.
+(define (project-template path)
+  (define (collapsed p) (string-join (collapse-segments (path-segments p)) "/"))
+  (define template (string-append (templates-dir) "/project.md"))
+  (if (and (starts-with? (collapsed path) (string-append (collapsed *wiki-root*) "/projects/"))
+           (path-exists? template))
+      (string-replace (read-file-to-string template)
+                      "{{name}}"
+                      (strip-md-extension (file-name path)))
+      #f))
 
 ;; Compares two paths for equality, tolerant of "/" vs "\\", of "." / ".."
 ;; segments, and of case (Windows filesystems are case-insensitive).
