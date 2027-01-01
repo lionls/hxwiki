@@ -30,7 +30,8 @@ Helix (Helix does not have a stable plugin API yet). Tested on Windows only so f
   inserts a `![](...)` link to it at the cursor. The folder's name is configurable (defaults to
   `assets`). **Windows only for now** — it shells out to PowerShell to read the clipboard.
 - Todo lists: `- [ ] task` lines in any note are tasks, optionally with a due date
-  (`@2027-01-15`). `:hxwiki-todo-list` shows all open ones, overdue first, then per note;
+  (`@2027-01-15`) or a leading `!` to pick them for today. `:hxwiki-todo-list` shows all open
+  ones: overdue, today, then per note;
   `:hxwiki-todo-add` adds one to a project note (`projects/<name>.md`) from any file;
   `:hxwiki-todo-toggle` ticks the one on the cursor's line.
 - Sync: `:hxwiki-sync` commits the vault, pulls with rebase and pushes, in the background. On a
@@ -133,10 +134,21 @@ worth switching to if this outgrows what a ~60-line harness can do.
 | `:hxwiki-diary-today`        | Open/create today's diary entry (`diary/YYYY/MM/DD.md`)           |
 | `:hxwiki-follow-or-create`   | Follow the `[[link]]` under the cursor, creating it if needed     |
 | `:hxwiki-rename <new-name>`  | Rename the current note and update `[[links]]` to it vault-wide   |
-| `:hxwiki-todo-list`          | List all open tasks; `Enter` jumps to one, `Esc` closes           |
+| `:hxwiki-todo-list`          | List all open tasks (keys below)                                  |
 | `:hxwiki-todo-add [[project:] task]` | Add a task; prompts when called without arguments         |
 | `:hxwiki-todo-toggle`        | Toggle the task on the current line                               |
 | `:hxwiki-sync`               | Commit, pull with rebase, and push the vault                      |
+
+Keys in the todo list:
+
+| Key                  | Action                                                                 |
+|----------------------|------------------------------------------------------------------------|
+| `j`/`k`, arrows      | Move; `g`/`G` jump to the first/last task                              |
+| `Enter`              | Open the note at the task                                              |
+| `x`                  | Tick the task (again to undo); it disappears when the list is reopened |
+| `!`                  | Pick the task for today, or put it back                                |
+| `Tab`                | Show only the current project (chosen as for `:hxwiki-todo-add`), or all |
+| `Esc`, `q`           | Close                                                                  |
 
 `:hxwiki-todo-add` picks the note like this: the project named by the prefix, else the one matching
 the current file or working directory (anywhere under `~/dev/foo` means `projects/foo.md`), else
