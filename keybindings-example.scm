@@ -17,8 +17,9 @@
 ;; Point this at your own vault. Defaults to "~/hxwiki" if you don't call this.
 (set-hxwiki-root! "~/hxwiki")
 
-;; How diary notes are named, below <vault>/diary. Defaults to "%Y/%m/%d".
-(set-hxwiki-diary-format! "%Y-%m-%d")
+;; How diary notes are named, below <vault>/diary. This is the default; use
+;; "%Y-%m-%d" for a single flat folder.
+(set-hxwiki-diary-format! "%Y/%m/%d")
 
 ;; Name of the per-note folder :hxwiki-paste-image saves clipboard images
 ;; into (a sibling of the note, not a single vault-wide folder). Defaults to
