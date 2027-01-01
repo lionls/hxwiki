@@ -180,6 +180,12 @@ The format is a strftime pattern. Changing it doesn't move existing entries.
 `{{date}}` becomes `2027-01-15` and `{{weekday}}` becomes `Friday`. Tasks in `templates/` don't
 show up in the todo list.
 
+### Projects
+
+Following a `[[projects/foo]]` link to a note that doesn't exist yet starts it from
+`templates/project.md`, if there is one. `{{name}}` becomes `foo`; `{{date}}` and `{{weekday}}` work
+as in the diary template.
+
 ## Suggested keybindings
 
 See [`keybindings-example.scm`](./keybindings-example.scm). The defaults it sets up:

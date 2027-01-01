@@ -144,6 +144,17 @@
 (check-equal! "template from the vault"
               (fill-template (diary-template) "2027-01-01" "Friday")
               "# Friday 2027-01-01\n\n- [ ] in a template\n")
+;;;; Project template ;;;;
+
+(define new-project (string-append vault "/projects/clients/new.md"))
+(check-false! "no project template" (project-template new-project))
+(write-string-to-file! (string-append vault "/templates/project.md") "# {{name}}\n{{date}}\n")
+(check-equal! "named after the note" (project-template new-project) "# new\n{{date}}\n")
+(check-equal! "reached through a relative link"
+              (project-template (string-append vault "/diary/2027/../../projects/foo2.md"))
+              "# foo2\n{{date}}\n")
+(check-false! "other notes stay empty" (project-template (string-append vault "/goals.md")))
+
 (delete-directory! vault)
 (check-equal! "default template"
               (fill-template (diary-template) "2027-01-01" "Friday")

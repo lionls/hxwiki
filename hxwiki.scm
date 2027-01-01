@@ -77,21 +77,28 @@
 (define (diary-path)
   (string-append (wiki-root) "/diary/" (local-time/now! (wiki-diary-format)) ".md"))
 
-(define (new-diary-text)
-  (fill-template (diary-template) (local-time/now! "%Y-%m-%d") (local-time/now! "%A")))
+(define (fill-in template)
+  (fill-template template (local-time/now! "%Y-%m-%d") (local-time/now! "%A")))
+
+(define (new-diary-text) (fill-in (diary-template)))
+
+;; Opens the note at `path`. If it doesn't exist yet, its buffer starts with
+;; the text returned by `new-text`, or empty if that's #f.
+(define (open-note! path new-text)
+  ;; A new note opened before but not saved yet already has its text
+  (define is-new (not (or (path-exists? path) (find-doc (open-docs) path))))
+  (ensure-parent-dir! path)
+  (helix.open path)
+  (when is-new
+    (define text (new-text))
+    (when text (helix.static.insert_string text))))
 
 ;;@doc
 ;; Open today's diary note (new ones start from templates/diary.md)
 (define (hxwiki-diary-today)
-  (define path (diary-path))
-  (define is-new (not (path-exists? path)))
-  ;; Opened before but not saved yet: the buffer already holds the template
-  (define open-already (find-doc (open-docs) path))
-  (ensure-parent-dir! path)
-  (helix.open path)
-  (when (and is-new (not open-already))
-    (helix.static.insert_string (new-diary-text))))
+  (open-note! (diary-path) new-diary-text))
 
+;; New notes below projects/ start from templates/project.md.
 ;;@doc
 ;; Follow the [[link]] under the cursor, creating the note if needed
 (define (hxwiki-follow-or-create)
@@ -100,8 +107,10 @@
   (define name (find-link-at text pos))
   (if name
       (let ([target (link-name->path name)])
-        (ensure-parent-dir! target)
-        (helix.open target))
+        (open-note! target
+                    (lambda ()
+                      (define template (project-template target))
+                      (and template (fill-in template)))))
       (set-status! "No [[link]] under the cursor")))
 
 ;; Renames the current note to <new-name> (same syntax as a [[link]] name:
