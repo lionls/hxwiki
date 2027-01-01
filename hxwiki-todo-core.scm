@@ -156,12 +156,13 @@
                  acc))]))
   (scan (split-many text "\n") 1 #f '()))
 
-;; Every open task in the vault. `read-note` maps a path to its text, letting
+;; Every open task in the vault, except in templates. `read-note` maps a path to its text, letting
 ;; the editor supply unsaved buffer contents instead of what's on disk.
 (define (collect-open-tasks read-note)
   (apply append
          (map (lambda (path) (open-tasks-in-text (read-note path) path (path->root-relative path)))
-              (sort (list-md-files (wiki-root)) string<?))))
+              (filter (lambda (path) (not (starts-with? path (string-append (templates-dir) "/"))))
+                      (sort (list-md-files (wiki-root)) string<?)))))
 
 ;; --- ordering ---
 
