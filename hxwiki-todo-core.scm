@@ -8,7 +8,8 @@
 ;;; hxwiki-todo-core.scm - Helix-independent logic for todo lists
 ;;;
 ;;; Parses, toggles, adds, collects and orders Markdown tasks
-;;; ("- [ ] text", optionally due "@YYYY-MM-DD"). No Helix APIs, so it runs
+;;; ("- [ ] text", optionally due "@YYYY-MM-DD" or picked for today with a
+;;; leading "!"). No Helix APIs, so it runs
 ;;; under a bare `steel` process -- see tests/test-todo.scm.
 
 (require "hxwiki-core.scm")
@@ -17,6 +18,10 @@
          task-done?
          task-body
          task-due
+         task-picked?
+         toggle-done
+         toggle-picked
+         update-task
          open-tasks-in-text
          collect-open-tasks
          todo-text
@@ -25,6 +30,8 @@
          todo-line
          todo-note
          todo-rows
+         todo-overdue?
+         todo-for-today?
          add-task-to-text
          project-names
          project-path
@@ -88,6 +95,39 @@
       [else (search (cdr pieces))]))
   (if (string-contains? text "@") (search (cdr (split-many text "@"))) #f))
 
+;; Whether a task's text starts with "!", i.e. it was picked for today. "!["
+;; is a Markdown image instead.
+(define (task-picked? body)
+  (and (starts-with? body "!") (not (starts-with? body "!["))))
+
+;; The task line `line`, ticked if it was open and vice versa.
+(define (toggle-done line)
+  (define i (task-marker-index line))
+  (string-append (substring line 0 i)
+                 (if (task-done? line) " " "x")
+                 (substring line (+ i 1) (string-length line))))
+
+;; The task line `line` with its "!" added or removed.
+(define (toggle-picked line)
+  (define after-box (+ (task-marker-index line) 2))
+  (define body (trim-start (substring line after-box (string-length line))))
+  (string-append (substring line 0 after-box)
+                 (if (task-picked? body)
+                     (string-append " " (trim-start (substring body 1 (string-length body))))
+                     (string-append " ! " body))))
+
+;; Returns `text` with `change` applied to the task on 1-based line `n`, or #f
+;; if that line no longer holds the task `body` -- the note was edited since
+;; it was read, and some other line must not be changed by accident.
+(define (update-task text n body change)
+  (define lines (split-many text "\n"))
+  (if (and (<= n (length lines)) (equal? (task-body (list-ref lines (- n 1))) body))
+      (string-join (append (take lines (- n 1))
+                           (list (change (list-ref lines (- n 1))))
+                           (drop lines n))
+                   "\n")
+      #f))
+
 ;; --- collecting ---
 
 ;; One open task: its text, due date (or #f), file, 1-based line, and the
@@ -142,19 +182,28 @@
       [else (go (cdr rest) (cons (todo-note (car rest)) seen))]))
   (go todos '()))
 
+(define (todo-overdue? t today)
+  (and (todo-due t) (string<? (todo-due t) today)))
+
+;; Due today, or picked with "!" (and not already overdue)
+(define (todo-for-today? t today)
+  (and (not (todo-overdue? t today))
+       (or (equal? (todo-due t) today) (task-picked? (todo-text t)))))
+
 ;; Display rows for the todo list: strings are section headings, todos are
-;; entries. Overdue tasks come first, then one section per note with dated
-;; tasks ahead of undated ones.
+;; entries. Overdue tasks come first, then today's, then one section per note
+;; with dated tasks ahead of undated ones.
 (define (todo-rows todos today)
-  (define (overdue? t) (and (todo-due t) (string<? (todo-due t) today)))
-  (define late (sort-by-due (filter overdue? todos)))
-  (define rest (filter (lambda (t) (not (overdue? t))) todos))
-  (append (if (null? late) '() (cons "Overdue" late))
+  (define (section title tasks)
+    (if (null? tasks) '() (cons title (sort-by-due tasks))))
+  (define (overdue? t) (todo-overdue? t today))
+  (define (for-today? t) (todo-for-today? t today))
+  (define rest (filter (lambda (t) (not (or (overdue? t) (for-today? t)))) todos))
+  (append (section "Overdue" (filter overdue? todos))
+          (section "Today" (filter for-today? todos))
           (apply append
                  (map (lambda (note)
-                        (cons note
-                              (sort-by-due
-                               (filter (lambda (t) (string=? (todo-note t) note)) rest))))
+                        (section note (filter (lambda (t) (string=? (todo-note t) note)) rest)))
                       (unique-notes rest)))))
 
 ;; --- adding ---
