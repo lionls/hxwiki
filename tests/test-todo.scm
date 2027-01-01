@@ -1,0 +1,100 @@
+;; Copyright (C) 2026 Sipmann
+;;
+;; This program is free software: you can redistribute it and/or modify
+;; it under the terms of the GNU Affero General Public License as published by
+;; the Free Software Foundation, either version 3 of the License, or
+;; (at your option) any later version.
+
+;;; test-todo.scm - task parsing, ordering and adding
+;;;
+;;; Run from the repo root: steel < tests/test-todo.scm
+
+(require "tests/harness.scm")
+(require "hxwiki-core.scm")
+(require "hxwiki-todo-core.scm")
+
+;;;; Recognising tasks ;;;;
+
+(check-equal! "marker of an open task" (task-marker-index "- [ ] a") 3)
+(check-equal! "marker of an indented task" (task-marker-index "  * [x] a") 5)
+(check-equal! "marker after multi-byte text is a char index" (task-marker-index "- [ ] é") 3)
+(check-equal! "marker with CR line ending" (task-marker-index "- [ ]\r") 3)
+(check-false! "plain bullet" (task-marker-index "- a"))
+(check-false! "link bullet" (task-marker-index "- [[note]]"))
+(check-false! "markdown link that looks close" (task-marker-index "- [x](url)"))
+(check-false! "empty line" (task-marker-index ""))
+(check-false! "open is not done" (task-done? "- [ ] a"))
+(check-true! "capital X is done" (task-done? "- [X] a"))
+(check-equal! "body" (task-body "- [ ] buy milk ") "buy milk")
+(check-equal! "empty body" (task-body "- [ ] ") "")
+
+;;;; Due dates ;;;;
+
+(check-equal! "due date" (task-due "pay @2027-01-15 now") "2027-01-15")
+(check-equal! "due date after another @" (task-due "ask @bob @2027-01-15") "2027-01-15")
+(check-false! "no due date" (task-due "mail a@b.c"))
+(check-false! "impossible month" (task-due "@2027-13-01"))
+(check-false! "too many digits" (task-due "@2027-01-155"))
+
+;;;; Collecting and ordering ;;;;
+
+(define vault "tests/tmp-todo")
+(when (path-exists? vault)
+  (delete-directory! vault))
+(create-directory! (string-append vault "/projects/clients"))
+(set-hxwiki-root! vault)
+(define foo (string-append vault "/projects/foo.md"))
+(define acme (string-append vault "/projects/clients/acme.md"))
+(write-string-to-file! foo "# foo\n- [ ] undated\n- [x] done\n- [ ] soon @2027-02-01\n- [ ] \n")
+(write-string-to-file! acme "```\n- [ ] example\n```\n- [ ] late @2026-12-01\n- [ ] today @2027-01-01\n")
+
+(define todos (collect-open-tasks read-file-to-string))
+(check-equal! "skips done, empty and fenced tasks" (length todos) 4)
+(define rows
+  (map (lambda (r) (if (string? r) r (list (todo-text r) (todo-line r))))
+       (todo-rows todos "2027-01-01")))
+(check-equal! "overdue first, then per note by due date"
+              rows
+              '("Overdue" ("late @2026-12-01" 4)
+                "projects/clients/acme" ("today @2027-01-01" 5)
+                "projects/foo" ("soon @2027-02-01" 4) ("undated" 2)))
+(check-equal! "no tasks, no rows" (todo-rows '() "2027-01-01") '())
+(check-equal! "read-note can supply unsaved text"
+              (map todo-text (collect-open-tasks (lambda (_) "- [ ] unsaved")))
+              '("unsaved" "unsaved"))
+
+;;;; Adding ;;;;
+
+(check-equal! "after the last task"
+              (add-task-to-text "# a\n\n## Todo\n\n- [ ] one\n\n## Notes\n\n- [ ] other\n" "two")
+              "# a\n\n## Todo\n\n- [ ] one\n- [ ] two\n\n## Notes\n\n- [ ] other\n")
+(check-equal! "replaces the empty placeholder"
+              (add-task-to-text "## Todo\n\n- [ ] \n\n## Decisions\n" "one")
+              "## Todo\n\n- [ ] one\n\n## Decisions\n")
+(check-equal! "keeps a task's indented details with it"
+              (add-task-to-text "## Todo\n- [ ] one\n  detail\n" "two")
+              "## Todo\n- [ ] one\n  detail\n- [ ] two\n")
+(check-equal! "empty section"
+              (add-task-to-text "## TODO\n\n## Notes\n" "one")
+              "## TODO\n\n- [ ] one\n\n## Notes\n")
+(check-equal! "creates a missing section"
+              (add-task-to-text "# a\n\ntext\n" "one")
+              "# a\n\ntext\n\n## Todo\n\n- [ ] one\n")
+(check-equal! "empty note" (add-task-to-text "" "one") "## Todo\n\n- [ ] one\n")
+(check-equal! "keeps CRLF"
+              (add-task-to-text "## Todo\r\n\r\n- [ ] one\r\n" "two")
+              "## Todo\r\n\r\n- [ ] one\r\n- [ ] two\r\n")
+
+;;;; Choosing a project ;;;;
+
+(define names (project-names))
+(check-equal! "project names" names '("clients/acme" "foo"))
+(check-equal! "known prefix" (split-project-prefix "Foo: fix: it" names) (cons "foo" "fix: it"))
+(check-equal! "unknown prefix stays text" (split-project-prefix "note: x" names) (cons #f "note: x"))
+(check-equal! "no prefix" (split-project-prefix "x" names) (cons #f "x"))
+(check-equal! "the project's own note" (project-for-path acme names) "clients/acme")
+(check-equal! "code directory named after it" (project-for-path "/u/dev/foo/src/x.rs" names) "foo")
+(check-false! "unrelated path" (project-for-path "/u/dev/bar/x.rs" names))
+
+(delete-directory! vault)
+(summarize! "todo")
